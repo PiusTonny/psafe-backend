@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>P-Safe Admin Dashboard</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 0; background: #f4f6f9; }
+    header { background: #00A86B; color: white; padding: 16px 24px; display: flex; justify-content: space-between; align-items: center; }
+    .container { padding: 20px; }
+    .stats { display: flex; gap: 16px; margin-bottom: 24px; flex-wrap: wrap; }
+    .card { background: white; padding: 20px; border-radius: 12px; flex: 1; min-width: 180px; box-shadow: 0 2px 8px rgba(0,0,0,0.08); }
+    .card h3 { margin: 0 0 8px; color: #555; font-size: 14px; }
+    .card .number { font-size: 28px; font-weight: bold; color: #00A86B; }
+    table { width: 100%; border-collapse: collapse; background: white; border-radius: 12px; overflow: hidden; box-shadow: 0 2px 8px rgba(0,0,0,0.08); margin-top: 10px; }
+    th, td { padding: 12px 16px; text-align: left; border-bottom: 1px solid #eee; }
+    th { background: #00A86B; color: white; }
+    .status-pending { color: orange; font-weight: bold; }
+    .status-accepted { color: #2196F3; font-weight: bold; }
+    .status-completed { color: green; font-weight: bold; }
+    .status-cancelled { color: red; font-weight: bold; }
+    button { background: #00A86B; color: white; border: none; padding: 8px 16px; border-radius: 6px; cursor: pointer; }
+    input, select { padding: 10px; border-radius: 8px; border: 1px solid #ddd; }
+    .filters { margin-bottom: 16px; display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+  </style>
+</head>
+<body>
+  <header>
+    <h2>P-Safe Admin Dashboard</h2>
+    <a href="/admin/logout" style="color:white; text-decoration:none; background:rgba(0,0,0,0.2); padding:8px 16px; border-radius:6px;">Logout</a>
+  </header>
+
+  <div class="container">
+    <div class="stats" id="stats"></div>
+
+    <h3>Recent Rides</h3>
+    <div class="filters">
+      <input type="text" id="searchInput" placeholder="Search ride ID, pickup or destination...">
+      <select id="statusFilter">
+        <option value="all">All Status</option>
+        <option value="pending">Pending</option>
+        <option value="accepted">Accepted</option>
+        <option value="completed">Completed</option>
+        <option value="cancelled">Cancelled</option>
+      </select>
+      <button onclick="loadRides()">Search / Filter</button>
+      <button onclick="clearFilters()" style="background:#666;">Clear</button>
+    </div>
+
+    <table id="ridesTable">
+      <thead>
+        <tr>
+          <th>Ride ID</th>
+          <th>Pickup</th>
+          <th>Destination</th>
+          <th>Vehicle</th>
+          <th>Fare (UGX)</th>
+          <th>Status</th>
+          <th>Time</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+
+    <br><br>
+    <h3>Drivers</h3>
+    <button onclick="loadDrivers()">Refresh Drivers</button>
+    <table id="driversTable">
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Vehicle</th>
+          <th>Status</th>
+          <th>Last Update</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </div>
+
+  <script>
+    async function loadStats() {
+      const res = await fetch('/admin/stats');
+      const data = await res.json();
+      document.getElementById('stats').innerHTML = `
+        <div class="card"><h3>Online Drivers</h3><div class="number">${data.onlineDrivers}</div></div>
+        <div class="card"><h3>Pending Rides</h3><div class="number">${data.pendingRides}</div></div>
+        <div class="card"><h3>Completed Rides</h3><div class="number">${data.completedRides}</div></div>
+        <div class="card"><h3>Total Commission</h3><div class="number">UGX ${Number(data.totalCommission).toLocaleString()}</div></div>
+      `;
+    }
+
+    async function loadRides() {
+      const search = document.getElementById('searchInput').value;
+      const status = document.getElementById('statusFilter').value;
+      let url = '/admin/rides?';
+      if (status !== 'all') url += `status=${status}&`;
+      if (search) url += `search=${encodeURIComponent(search)}`;
+
+      const res = await fetch(url);
+      const rides = await res.json();
+      const tbody = document.querySelector('#ridesTable tbody');
+
+      if (!rides.length) {
+        tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;">No rides found</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = rides.map(r => `
+        <tr>
+          <td>${r.ride_id}</td>
+          <td>${r.pickup || ''}</td>
+          <td>${r.destination || ''}</td>
+          <td>${r.vehicle_type || ''}</td>
+          <td>${r.fare ? 'UGX ' + Number(r.fare).toLocaleString() : '-'}</td>
+          <td class="status-${r.status}">${r.status}</td>
+          <td>${new Date(r.created_at).toLocaleString()}</td>
+          <td>
+            ${(r.status === 'pending' || r.status === 'accepted') ? `
+              <button onclick="completeRide('${r.ride_id}')" style="background:#4CAF50;margin-right:6px;">Complete</button>
+              <button onclick="cancelRide('${r.ride_id}')" style="background:#f44336;">Cancel</button>
+            ` : '-'}
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    async function loadDrivers() {
+      const res = await fetch('/admin/drivers');
+      const drivers = await res.json();
+      const tbody = document.querySelector('#driversTable tbody');
+      tbody.innerHTML = drivers.map(d => `
+        <tr>
+          <td>${d.name || 'Unknown'}</td>
+          <td>${d.vehicle_type || ''}</td>
+          <td>${d.is_online ? '<b style="color:green">Online</b>' : 'Offline'}</td>
+          <td>${d.updated_at ? new Date(d.updated_at).toLocaleString() : '-'}</td>
+        </tr>
+      `).join('');
+    }
+
+    async function completeRide(rideId) {
+      if (!confirm('Mark this ride as completed?')) return;
+      await fetch(`/admin/rides/${rideId}/complete`, { method: 'POST' });
+      loadRides(); loadStats();
+    }
+
+    async function cancelRide(rideId) {
+      if (!confirm('Cancel this ride?')) return;
+      await fetch(`/admin/rides/${rideId}/cancel`, { method: 'POST' });
+      loadRides(); loadStats();
+    }
+
+    function clearFilters() {
+      document.getElementById('searchInput').value = '';
+      document.getElementById('statusFilter').value = 'all';
+      loadRides();
+    }
+
+    // Initial load + auto refresh
+    loadStats();
+    loadRides();
+    loadDrivers();
+    setInterval(() => { loadStats(); loadRides(); loadDrivers(); }, 15000);
+  </script>
+</body>
+</html>
