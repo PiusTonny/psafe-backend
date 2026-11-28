@@ -7,8 +7,8 @@ const bcrypt = require('bcrypt');
 
 const app = express();
 app.use(cors());
-app.use(express.json({ limit: '20mb' }));
-app.use(express.urlencoded({ extended: true, limit: '20mb' }));
+app.use(express.json({ limit: '50mb' }));
+app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: "*" } });
@@ -59,23 +59,47 @@ app.post('/register/customer', async (req, res) => {
 });
 
 app.post('/register/driver', async (req, res) => {
-  const { fullName, phone, whatsapp, nin, licensePlate, vehicleType, isElectric, doesCarHire, password, gender, dob, country, city, referralCode, nationalIdImage, drivingLicenseImage } = req.body;
-  if (!fullName || !phone || !nin || !licensePlate || !password) return res.status(400).json({ error: 'Required fields missing' });
+  const { 
+    fullName, phone, whatsapp, nin, licensePlate, vehicleType, isElectric, 
+    doesCarHire, password, gender, dob, country, city, referralCode, 
+    profilePicture, nationalIdImage, drivingLicenseImage 
+  } = req.body;
+
+  if (!fullName || !phone || !nin || !licensePlate || !password) {
+    return res.status(400).json({ error: 'Required fields missing' });
+  }
+
   const hash = await bcrypt.hash(password, 10);
   const myReferralCode = generateReferralCode();
+
   try {
     await pool.query(
-      `INSERT INTO users (role, full_name, phone, whatsapp, nin, license_plate, vehicle_type, is_electric, does_car_hire, password_hash, gender, dob, country, city, referral_code, referred_by, national_id_image, driving_license_image, is_subscription_active)
-       VALUES ('driver', $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,false)`,
-      [fullName, phone, whatsapp || null, nin, licensePlate, vehicleType || 'Bike', !!isElectric, !!doesCarHire, hash, gender || null, dob || null, country || 'Uganda', city || null, myReferralCode, referralCode || null, nationalIdImage || null, drivingLicenseImage || null]
+      `INSERT INTO users (
+        role, full_name, phone, whatsapp, nin, license_plate, vehicle_type, 
+        is_electric, does_car_hire, password_hash, gender, dob, country, city, 
+        referral_code, referred_by, profile_picture, national_id_image, 
+        driving_license_image, is_subscription_active
+      ) VALUES (
+        'driver', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 
+        $14, $15, $16, $17, $18, false
+      )`,
+      [
+        fullName, phone, whatsapp || null, nin, licensePlate, vehicleType || 'Bike',
+        !!isElectric, !!doesCarHire, hash, gender || null, dob || null,
+        country || 'Uganda', city || null, myReferralCode, referralCode || null,
+        profilePicture || null, nationalIdImage || null, drivingLicenseImage || null
+      ]
     );
+
     if (referralCode) {
       await pool.query(`UPDATE users SET successful_referrals = successful_referrals + 1 WHERE referral_code = $1 AND role IN ('driver','provider')`, [referralCode]);
       await pool.query(`UPDATE users SET free_subscriptions = free_subscriptions + 1 WHERE referral_code = $1 AND successful_referrals % 3 = 0`, [referralCode]);
     }
+
     res.json({ success: true });
   } catch (err) {
-    res.status(400).json({ error: 'Phone already registered' });
+    console.error(err);
+    res.status(400).json({ error: 'Phone already registered or invalid data' });
   }
 });
 
