@@ -13,9 +13,11 @@ app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: "*" } });
 
+const useSsl = Boolean(process.env.DATABASE_URL) && process.env.DATABASE_SSL !== 'false';
+
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL || 'postgresql://postgres:bigearth18@localhost:5432/psafe',
-  ssl: false
+  ssl: useSsl ? { rejectUnauthorized: false } : false
 });
 
 function generateReferralCode() {
@@ -35,6 +37,15 @@ function calculateFare(distanceKm, vehicleType, hasDiscount = false) {
     commission: Math.round(commission)
   };
 }
+
+// ==================== HEALTH / ROOT ====================
+app.get('/', (req, res) => {
+  res.json({
+    status: 'online',
+    service: 'P-Safe Backend',
+    timestamp: new Date().toISOString()
+  });
+});
 
 // ==================== AUTH ====================
 app.post('/register/customer', async (req, res) => {
