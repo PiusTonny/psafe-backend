@@ -38,13 +38,8 @@ function calculateFare(distanceKm, vehicleType, hasDiscount = false) {
   };
 }
 
-// ==================== HEALTH / ROOT ====================
 app.get('/', (req, res) => {
-  res.json({
-    status: 'online',
-    service: 'P-Safe Backend',
-    timestamp: new Date().toISOString()
-  });
+  res.json({ status: 'online', service: 'P-Safe Backend', timestamp: new Date().toISOString() });
 });
 
 // ==================== AUTH ====================
@@ -89,10 +84,10 @@ app.post('/register/driver', async (req, res) => {
         role, full_name, phone, whatsapp, nin, license_plate, vehicle_type, 
         is_electric, does_car_hire, password_hash, gender, dob, country, city, 
         referral_code, referred_by, profile_picture, national_id_image, 
-        driving_license_image, is_subscription_active
+        driving_license_image
       ) VALUES (
         'driver', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 
-        $14, $15, $16, $17, $18, false
+        $14, $15, $16, $17, $18
       )`,
       [
         fullName, phone, whatsapp || null, nin, licensePlate, vehicleType || 'Bike',
@@ -104,7 +99,6 @@ app.post('/register/driver', async (req, res) => {
 
     if (referralCode) {
       await pool.query(`UPDATE users SET successful_referrals = successful_referrals + 1 WHERE referral_code = $1 AND role IN ('driver','provider')`, [referralCode]);
-      await pool.query(`UPDATE users SET free_subscriptions = free_subscriptions + 1 WHERE referral_code = $1 AND successful_referrals % 3 = 0`, [referralCode]);
     }
 
     res.json({ success: true });
@@ -126,7 +120,7 @@ app.post('/register/provider', async (req, res) => {
       [fullName, phone, whatsapp || null, email || null, businessName, goods, hash, country || 'Uganda', city || null, myReferralCode, referralCode || null]
     );
     if (referralCode) {
-      await pool.query(`UPDATE users SET successful_referrals = successful_referrals + 1 WHERE referral_code = $1 AND role IN ('driver','provider')`, [referralCode]);
+      await pool.query(`UPDATE users SET successful_referrals = successful_referrals + 1 WHERE referral_code = $1 AND role = 'provider'`, [referralCode]);
       await pool.query(`UPDATE users SET free_subscriptions = free_subscriptions + 1 WHERE referral_code = $1 AND successful_referrals % 3 = 0`, [referralCode]);
     }
     res.json({ success: true });
@@ -188,7 +182,7 @@ app.get('/ride-history/:userId', async (req, res) => {
   res.json(result.rows);
 });
 
-// ==================== PROVIDERS (ONLY ACTIVE + VERIFIED) ====================
+// ==================== PROVIDERS (subscription required) ====================
 app.get('/providers/search', async (req, res) => {
   const { query, lat, lng, category } = req.query;
   let sql = `SELECT id, full_name, business_name, goods, phone, whatsapp, product_images, category,
@@ -212,9 +206,7 @@ app.get('/car-hire', async (req, res) => {
     SELECT full_name AS name, vehicle_type, license_plate, phone, whatsapp 
     FROM users 
     WHERE role = 'driver' AND does_car_hire = true 
-      AND is_subscription_active = true
       AND documents_verified = true
-      AND (subscription_expiry IS NULL OR subscription_expiry > NOW())
   `);
   res.json(result.rows);
 });
@@ -228,6 +220,7 @@ app.post('/update-images', async (req, res) => {
 app.post('/admin/activate-subscription', async (req, res) => {
   const { userId, type } = req.body;
   let days = 7;
+  if (type === 'weekly') days = 7;
   if (type === 'monthly') days = 30;
   if (type === 'yearly') days = 365;
   await pool.query(`
@@ -236,7 +229,7 @@ app.post('/admin/activate-subscription', async (req, res) => {
       subscription_type = $1,
       subscription_expiry = NOW() + INTERVAL '${days} days',
       last_subscription_date = NOW()
-    WHERE id = $2
+    WHERE id = $2 AND role = 'provider'
   `, [type, userId]);
   res.json({ success: true });
 });
@@ -250,11 +243,7 @@ app.post('/admin/verify-documents', async (req, res) => {
 // ==================== SOCKET.IO ====================
 io.on('connection', (socket) => {
   socket.on('driver-online', async (data) => {
-    const user = await pool.query('SELECT is_subscription_active, subscription_expiry, documents_verified FROM users WHERE phone = $1', [data.phone]);
-    if (!user.rows.length || !user.rows[0].is_subscription_active || !user.rows[0].documents_verified || (user.rows[0].subscription_expiry && new Date(user.rows[0].subscription_expiry) < new Date())) {
-      socket.emit('subscription-required');
-      return;
-    }
+    // No subscription required for drivers/riders
     if (data.phone) {
       await pool.query(`UPDATE users SET location = ST_SetSRID(ST_MakePoint($1, $2), 4326) WHERE phone = $3`, [data.lng || 0, data.lat || 0, data.phone]);
     }
@@ -279,11 +268,7 @@ io.on('connection', (socket) => {
     );
     const drivers = await pool.query(
       `SELECT socket_id FROM drivers d
-       JOIN users u ON u.id = d.user_id
        WHERE d.is_online = true AND d.vehicle_type ILIKE $1 
-         AND u.is_subscription_active = true
-         AND u.documents_verified = true
-         AND (u.subscription_expiry IS NULL OR u.subscription_expiry > NOW())
          AND ST_DWithin(d.location, ST_SetSRID(ST_MakePoint($2,$3),4326), 8000)`,
       [data.vehicleType || 'Bike', data.lng || 0, data.lat || 0]
     );
